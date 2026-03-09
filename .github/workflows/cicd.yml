@@ -1,0 +1,56 @@
+name: Register to IBM API Gateway
+
+on:
+  # รับสัญญาณอัตโนมัติจาก Repo deploy-customer-api
+  repository_dispatch:
+    types: [deploy_success]
+  # เปิดให้กดรันมือเองได้
+  workflow_dispatch:
+
+jobs:
+  update-gateway:
+    runs-on: ubuntu-latest
+    # ตั้งค่าให้ทำงานบนสภาพแวดล้อมที่กำหนด (ถ้ามี)
+    environment: development
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: Nonprod # บังคับให้ใช้กิ่ง Nonprod
+
+      # ขั้นตอนที่ 1: รอให้ Container บน Server พร้อมใช้งานจริง
+      - name: Wait for FastAPI Ready
+        run: |
+          echo "Waiting 20 seconds for Container Startup..."
+          sleep 20
+
+      # ขั้นตอนที่ 2: ดึง OpenAPI Spec โดยใช้ค่า IP และ Port ที่ส่งมาจากฝั่ง Deploy
+      - name: Fetch OpenAPI Spec from FastAPI
+        run: |
+          # ดึงค่าจาก Payload ที่ส่งมาพร้อมกับสัญญาณ Trigger
+          TARGET_IP="${{ github.event.client_payload.ip }}"
+          TARGET_PORT="${{ github.event.client_payload.port }}"
+          VERSION="${{ github.event.client_payload.version }}"
+
+          echo "Target Version: $VERSION"
+          echo "Fetching from: http://$TARGET_IP:$TARGET_PORT/openapi.json"
+
+          # ดึงไฟล์ swagger.json
+          curl -s http://$TARGET_IP:$TARGET_PORT/openapi.json -o swagger.json
+          
+          # ตรวจสอบว่าได้ไฟล์มาจริงและไม่ว่างเปล่า
+          if [ ! -s swagger.json ]; then
+            echo "Error: Cannot fetch openapi.json from http://$TARGET_IP:$TARGET_PORT"
+            exit 1
+          fi
+          ls -l swagger.json
+
+      # ขั้นตอนที่ 3: Import เข้า IBM API Gateway บน Azure
+      - name: Register API to IBM APIGW
+        uses: jiridj/wm-apigw-actions-register-api@v1
+        with: 
+          apigw-url: http://20.198.251.142:5555
+          apigw-username: ${{ secrets.APIGW_USERNAME }}
+          apigw-password: ${{ secrets.APIGW_PASSWORD }}
+          api-spec: swagger.json
+          set-active: true
+          debug: true
